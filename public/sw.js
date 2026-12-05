@@ -9,13 +9,9 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys().then((keys) => {
       return Promise.all([
-        // Elimina versiones viejas de caché automáticamente
-        ...keys.map((key) => {
-          if (key !== CACHE_NAME) {
-            console.log('[Service Worker] Eliminando caché antigua:', key);
-            return caches.delete(key);
-          }
-        }),
+        // Solo elimina cachés anteriores de esta aplicación.
+        ...keys.filter((key) => key.startsWith('mrc-ai-entry-') && key !== CACHE_NAME)
+          .map((key) => caches.delete(key)),
         // Reclama el control de los clientes de inmediato sin esperar a reiniciar la app
         self.clients.claim()
       ]);

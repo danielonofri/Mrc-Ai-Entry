@@ -3,17 +3,19 @@
   "name": "MRC AI ENTRY",
   "icons": [
     {
-      "src": "icon-192.png",
+      "src": "MrcIA-192.png",
       "type": "image/png",
       "sizes": "192x192"
     },
     {
-      "src": "icon-512.png",
+      "src": "MrcIA-512.png",
       "type": "image/png",
       "sizes": "512x512"
     }
   ],
-  "start_url": "./index.html",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
   "background_color": "#ffffff",
   "theme_color": "#1e3a8a",
   "display": "standalone",
