@@ -5,7 +5,7 @@ type Local = { id: number; nombre: string };
 type Warehouse = { id: number; localId: number; nombre: string };
 type Article = { codigo: string; codbarra: string; descrip: string };
 type ArticleCatalog = { owner: string; articles: Article[] };
-type Line = { code: string; quantity: number };
+type Line = { code: string; quantity: number; descrip?: string };
 type SendSnapshot = { timestampUtc: string; articles: Article[] };
 type Draft = { version: 1; owner: string; localId: string; warehouseId: string; lines: Line[]; previous: Line[] | null; requestId?: string; countId?: string; sendSnapshot?: SendSnapshot };
 type Props = {
@@ -288,6 +288,8 @@ export default function CountScreen({ owner, locales, warehouses, dark, onBack, 
     if (frozen) return;
     const cleanCode = code.trim();
     const amount = parseQuantity(quantity);
+    const matchedArticle = articleIndex.get(cleanCode);
+    const resolvedDescrip = matchedArticle?.descrip?.trim() || undefined;
     if (!validLocation) { setError('Selecciona un local autorizado y su depósito.'); return; }
     if (!cleanCode || cleanCode.length > 256) { setError('Ingresa un código de hasta 256 caracteres.'); return; }
     if (suggestions.length && /[^0-9]/.test(cleanCode)) { setError('Selecciona un artículo de la lista antes de confirmar.'); return; }
@@ -297,7 +299,13 @@ export default function CountScreen({ owner, locales, warehouses, dark, onBack, 
     const existing = lines.find(item => item.code === cleanCode);
     const sum = (existing?.quantity ?? 0) + amount;
     if (!Number.isSafeInteger(sum)) { setError('La cantidad acumulada es demasiado grande.'); return; }
-    const nextLines = existing ? lines.map(item => item.code === cleanCode ? { ...item, quantity: sum } : item) : [...lines, { code: cleanCode, quantity: amount }];
+    const nextLines = existing
+      ? lines.map(item =>
+        item.code === cleanCode
+          ? { ...item, quantity: sum, descrip: item.descrip ?? resolvedDescrip }
+          : item
+      )
+      : [...lines, { code: cleanCode, quantity: amount, ...(resolvedDescrip ? { descrip: resolvedDescrip } : {}) }];
     if (save({ version: 1, owner, localId, warehouseId, lines: nextLines, previous: lines })) {
       setStatus(`Agregado ${cleanCode}: ${formatQuantity(amount)}. Total: ${formatQuantity(sum)}.`);
       setCode('');
@@ -378,7 +386,20 @@ export default function CountScreen({ owner, locales, warehouses, dark, onBack, 
       <details open>
         <summary className="cursor-pointer font-bold py-2">Productos: {draft?.lines.length ?? 0} · Cantidad total: {formatQuantity(totalQuantity)}</summary>
         <ul className="flex flex-col gap-2">
-          {draft?.lines.map(item => <li key={item.code} className={`flex items-center gap-2 p-3 rounded-xl ${dark ? 'bg-gray-800' : 'bg-white border border-gray-300'}`}><span className="flex-1 break-all">{item.code}{articleIndex.get(item.code)?.descrip && <span className="block text-sm">{articleIndex.get(item.code)?.descrip}</span>}{articleIndex.has(item.code) && articleIndex.get(item.code) === null && <span className="block text-sm text-amber-500">Código compartido por varios artículos</span>}</span><strong>{formatQuantity(item.quantity)}</strong><button type="button" disabled={frozen} aria-label={`Quitar ${item.code}`} onClick={() => remove(item)} className="text-red-500 font-bold px-2 disabled:opacity-40">✕</button></li>)}
+          {draft?.lines.map(item => {
+            const displayDescrip = item.descrip ?? articleIndex.get(item.code)?.descrip;
+            return (
+              <li key={item.code} className={`flex items-center gap-2 p-3 rounded-xl ${dark ? 'bg-gray-800' : 'bg-white border border-gray-300'}`}>
+                <span className="flex-1 break-all">
+                  {item.code}
+                  {displayDescrip && <span className="block text-sm">{displayDescrip}</span>}
+                  {articleIndex.has(item.code) && articleIndex.get(item.code) === null && <span className="block text-sm text-amber-500">Código compartido por varios artículos</span>}
+                </span>
+                <strong>{formatQuantity(item.quantity)}</strong>
+                <button type="button" disabled={frozen} aria-label={`Quitar ${item.code}`} onClick={() => remove(item)} className="text-red-500 font-bold px-2 disabled:opacity-40">✕</button>
+              </li>
+            );
+          })}
         </ul>
       </details>
       {draft?.countId ? <>
