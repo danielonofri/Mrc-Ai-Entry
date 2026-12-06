@@ -4,7 +4,7 @@ import 'cropperjs/dist/cropper.css';
 import InstallButton from './InstallButton';
 import CountScreen from './CountScreen';
 
-const APP_VERSION = "v1.0.3";
+const APP_VERSION = "v1.0.6";
 const apiBaseUrl = import.meta.env.DEV
   ? new URL(import.meta.env.BASE_URL, window.location.origin).href.replace(/\/+$/, '')
   : import.meta.env.VITE_MRC_API_URL?.trim().replace(/\/+$/, '');
@@ -45,9 +45,9 @@ function parseAuthorizedLocals(value: unknown): AuthorizedLocal[] {
 }
 
 export default function App() {
-  const [step, setStep] = useState<'config' | 'menu' | 'capture' | 'count'>(() => {
+  const [step, setStep] = useState<'config' | 'menu' | 'capture' | 'count' | 'transfer'>(() => {
     const savedStep = sessionStorage.getItem('mrc_pwa_step');
-    return savedStep === 'capture' || savedStep === 'count' ? savedStep : 'config';
+    return savedStep === 'capture' || savedStep === 'count' || savedStep === 'transfer' ? savedStep : 'config';
   });
   const [tipoDocumento, setTipoDocumento] = useState<'compra' | 'transferencia'>(() =>
     sessionStorage.getItem('mrc_pwa_mode') === 'transferencia' ? 'transferencia' : 'compra');
@@ -208,7 +208,7 @@ export default function App() {
         const data = JSON.parse(stored) as Partial<Catalog>;
         if (data.owner !== await catalogOwner(token)) return;
         if (!Array.isArray(data.locales) || !data.locales.every(isCatalogLocal) ||
-            !Array.isArray(data.depositos) || !data.depositos.every(isWarehouse)) {
+          !Array.isArray(data.depositos) || !data.depositos.every(isWarehouse)) {
           throw new Error('El catálogo guardado no es válido. Actualiza las listas.');
         }
         if (!cancelled) setCatalogo({ owner: data.owner, locales: data.locales, depositos: data.depositos });
@@ -436,6 +436,10 @@ export default function App() {
         CONTAR
       </button>
 
+      <button onClick={() => { sessionStorage.setItem('mrc_pwa_step', 'transfer'); setStep('transfer'); }} className="p-10 bg-linear-to-r from-violet-500 to-fuchsia-600 text-white text-2xl font-bold rounded-3xl shadow-xl active:scale-95 transition-all">
+        TRANSFERIR
+      </button>
+
       <InstallButton />
 
       <div className={`text-[10px] text-center tracking-widest uppercase mt-4 ${isDark ? 'text-gray-600' : 'text-gray-400'}`}>
@@ -444,12 +448,13 @@ export default function App() {
     </div>
   );
 
-  if (step === 'count') {
+  if (step === 'count' || step === 'transfer') {
+    const isTransfer = step === 'transfer';
     const back = () => { sessionStorage.removeItem('mrc_pwa_step'); setStep('menu'); };
     if (!vinculoValidado || !catalogo) return (
       <div className={`min-h-dvh p-4 flex flex-col gap-4 ${isDark ? 'bg-gray-900 text-white' : 'bg-gray-50 text-gray-900'}`}>
         <button type="button" onClick={back} className="w-fit py-2 font-bold text-blue-500">← VOLVER AL MENÚ</button>
-        <h2 className="text-xl font-bold">Conteo</h2>
+        <h2 className="text-xl font-bold">{isTransfer ? 'Transferir' : 'Conteo'}</h2>
         {!vinculoValidado ? <p role="status">{estadoVinculacion}</p> : <>
           <p>Descarga los locales y depósitos para comenzar.</p>
           <button type="button" disabled={actualizandoCatalogo} onClick={() => void actualizarCatalogo()} className="p-3 bg-blue-600 rounded-xl text-white font-bold disabled:opacity-50">{actualizandoCatalogo ? 'DESCARGANDO…' : 'DESCARGAR LOCALES Y DEPÓSITOS'}</button>
@@ -457,7 +462,7 @@ export default function App() {
         </>}
       </div>
     );
-    return <CountScreen owner={catalogo.owner} locales={localesAutorizados} warehouses={catalogo.depositos} dark={isDark} onBack={back}
+    return <CountScreen key={step} mode={isTransfer ? 'transfer' : 'count'} owner={catalogo.owner} locales={localesAutorizados} destinationLocales={catalogo.locales} warehouses={catalogo.depositos} dark={isDark} onBack={back}
       apiBaseUrl={apiBaseUrl} getCatalogOwner={catalogOwner} onLinkRevoked={() => {
         localStorage.removeItem('mrc_pwa_device_token');
         localStorage.removeItem(catalogKey);
@@ -514,111 +519,111 @@ export default function App() {
       </div>
 
       <div className="flex-1 flex flex-col min-h-0 overflow-y-auto gap-4 mb-4">
-      {vinculoValidado ? (
-        <div className="flex-none">
-          <label htmlFor="localCompra" className={`block text-sm font-bold mb-1 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{tipoDocumento === 'compra' ? 'Local de ingreso' : 'Local de origen'}</label>
-          <select
-            id="localCompra"
-            value={localSeleccionado}
-            disabled={enviando}
-            onChange={(event) => { setLocalSeleccionado(event.target.value); setDepositoOrigen(''); }}
-            className={`w-full p-3 border rounded-xl ${isDark ? 'border-gray-700 bg-gray-800 text-white' : 'border-gray-300 bg-white text-gray-900'}`}
-          >
-            {localesAutorizados.map(local => <option key={local.id} value={local.id}>{local.id} - {local.nombre}</option>)}
-          </select>
-        </div>
-      ) : (
-        <p role="alert" className={`flex-none text-sm text-center ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>{estadoVinculacion}</p>
-      )}
+        {vinculoValidado ? (
+          <div className="flex-none">
+            <label htmlFor="localCompra" className={`block text-sm font-bold mb-1 ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{tipoDocumento === 'compra' ? 'Local de ingreso' : 'Local de origen'}</label>
+            <select
+              id="localCompra"
+              value={localSeleccionado}
+              disabled={enviando}
+              onChange={(event) => { setLocalSeleccionado(event.target.value); setDepositoOrigen(''); }}
+              className={`w-full p-3 border rounded-xl ${isDark ? 'border-gray-700 bg-gray-800 text-white' : 'border-gray-300 bg-white text-gray-900'}`}
+            >
+              {localesAutorizados.map(local => <option key={local.id} value={local.id}>{local.id} - {local.nombre}</option>)}
+            </select>
+          </div>
+        ) : (
+          <p role="alert" className={`flex-none text-sm text-center ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>{estadoVinculacion}</p>
+        )}
 
-      {tipoDocumento === 'transferencia' && (
-        <div className="flex flex-col gap-3">
-          <button type="button" disabled={!vinculoValidado || enviando || actualizandoCatalogo} onClick={() => void actualizarCatalogo()}
-            className="p-2 rounded-xl bg-blue-600 text-white font-bold disabled:opacity-50">
-            {actualizandoCatalogo ? 'ACTUALIZANDO…' : catalogo ? 'ACTUALIZAR LOCALES Y DEPÓSITOS' : 'DESCARGAR LOCALES Y DEPÓSITOS'}
-          </button>
-          {estadoCatalogo && <p role="status" className={`text-xs ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{estadoCatalogo}</p>}
-          <div className="grid grid-cols-2 gap-3">
-            <label htmlFor="depositoOrigen" className={`text-sm font-bold ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
-              Depósito origen
-              <select id="depositoOrigen" value={depositosOrigen.some(item => String(item.id) === depositoOrigen) ? depositoOrigen : ''} disabled={enviando || !catalogo} onChange={event => setDepositoOrigen(event.target.value)} className={`mt-1 w-full p-3 border rounded-xl ${isDark ? 'border-gray-700 bg-gray-800 text-white' : 'border-gray-300 bg-white text-gray-900'}`}>
-                <option value="">Seleccionar</option>
-                {depositosOrigen.map(item => <option key={item.id} value={item.id}>{item.id} - {item.nombre}</option>)}
-              </select>
-            </label>
-            <label htmlFor="localDestino" className={`text-sm font-bold ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
-              Local destino
-              <select id="localDestino" value={catalogo?.locales.some(item => String(item.id) === localDestino) ? localDestino : ''} disabled={enviando || !catalogo} onChange={event => { setLocalDestino(event.target.value); setDepositoDestino(''); }} className={`mt-1 w-full p-3 border rounded-xl ${isDark ? 'border-gray-700 bg-gray-800 text-white' : 'border-gray-300 bg-white text-gray-900'}`}>
-                <option value="">Seleccionar</option>
-                {catalogo?.locales.map(item => <option key={item.id} value={item.id}>{item.id} - {item.nombre}</option>)}
-              </select>
-            </label>
-            <label htmlFor="depositoDestino" className={`text-sm font-bold ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
-              Depósito destino
-              <select id="depositoDestino" value={depositosDestino.some(item => String(item.id) === depositoDestino) ? depositoDestino : ''} disabled={enviando || !catalogo || !localDestino} onChange={event => setDepositoDestino(event.target.value)} className={`mt-1 w-full p-3 border rounded-xl ${isDark ? 'border-gray-700 bg-gray-800 text-white' : 'border-gray-300 bg-white text-gray-900'}`}>
-                <option value="">Seleccionar</option>
-                {depositosDestino.map(item => <option key={item.id} value={item.id}>{item.id} - {item.nombre}</option>)}
-              </select>
-            </label>
+        {tipoDocumento === 'transferencia' && (
+          <div className="flex flex-col gap-3">
+            <button type="button" disabled={!vinculoValidado || enviando || actualizandoCatalogo} onClick={() => void actualizarCatalogo()}
+              className="p-2 rounded-xl bg-blue-600 text-white font-bold disabled:opacity-50">
+              {actualizandoCatalogo ? 'ACTUALIZANDO…' : catalogo ? 'ACTUALIZAR LOCALES Y DEPÓSITOS' : 'DESCARGAR LOCALES Y DEPÓSITOS'}
+            </button>
+            {estadoCatalogo && <p role="status" className={`text-xs ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>{estadoCatalogo}</p>}
+            <div className="grid grid-cols-2 gap-3">
+              <label htmlFor="depositoOrigen" className={`text-sm font-bold ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
+                Depósito origen
+                <select id="depositoOrigen" value={depositosOrigen.some(item => String(item.id) === depositoOrigen) ? depositoOrigen : ''} disabled={enviando || !catalogo} onChange={event => setDepositoOrigen(event.target.value)} className={`mt-1 w-full p-3 border rounded-xl ${isDark ? 'border-gray-700 bg-gray-800 text-white' : 'border-gray-300 bg-white text-gray-900'}`}>
+                  <option value="">Seleccionar</option>
+                  {depositosOrigen.map(item => <option key={item.id} value={item.id}>{item.id} - {item.nombre}</option>)}
+                </select>
+              </label>
+              <label htmlFor="localDestino" className={`text-sm font-bold ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
+                Local destino
+                <select id="localDestino" value={catalogo?.locales.some(item => String(item.id) === localDestino) ? localDestino : ''} disabled={enviando || !catalogo} onChange={event => { setLocalDestino(event.target.value); setDepositoDestino(''); }} className={`mt-1 w-full p-3 border rounded-xl ${isDark ? 'border-gray-700 bg-gray-800 text-white' : 'border-gray-300 bg-white text-gray-900'}`}>
+                  <option value="">Seleccionar</option>
+                  {catalogo?.locales.map(item => <option key={item.id} value={item.id}>{item.id} - {item.nombre}</option>)}
+                </select>
+              </label>
+              <label htmlFor="depositoDestino" className={`text-sm font-bold ${isDark ? 'text-gray-300' : 'text-gray-700'}`}>
+                Depósito destino
+                <select id="depositoDestino" value={depositosDestino.some(item => String(item.id) === depositoDestino) ? depositoDestino : ''} disabled={enviando || !catalogo || !localDestino} onChange={event => setDepositoDestino(event.target.value)} className={`mt-1 w-full p-3 border rounded-xl ${isDark ? 'border-gray-700 bg-gray-800 text-white' : 'border-gray-300 bg-white text-gray-900'}`}>
+                  <option value="">Seleccionar</option>
+                  {depositosDestino.map(item => <option key={item.id} value={item.id}>{item.id} - {item.nombre}</option>)}
+                </select>
+              </label>
+            </div>
+          </div>
+        )}
+
+        <input
+          type="file"
+          accept="image/*"
+          capture="environment"
+          ref={cameraInputRef}
+          className="hidden"
+          onChange={handleFileChange}
+        />
+
+        <input
+          type="file"
+          accept={tipoDocumento === 'compra' ? 'image/*,application/pdf,application/json,.json' : 'image/*,application/pdf,.pdf,.xls,.xlsx'}
+          ref={galleryInputRef}
+          className="hidden"
+          onChange={handleFileChange}
+        />
+
+        <div className="flex-1 flex flex-col gap-4">
+          <div className={`flex-1 min-h-37.5 flex flex-col items-center justify-center border-4 border-dashed rounded-3xl transition-all shadow-inner ${documentoFile ? (isDark ? 'border-green-600 bg-green-900/20' : 'border-green-500 bg-green-50') : (isDark ? 'border-gray-700 bg-gray-800' : 'border-gray-300 bg-white')}`}>
+            <span className="text-5xl mb-2">{documentoFile ? '📄' : '📋'}</span>
+            <p className={`font-bold px-4 text-center text-sm ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
+              {documentoFile ? 'Documento cargado correctamente' : 'Ningún archivo seleccionado'}
+            </p>
+            {documentoFile && (
+              <p className={`text-xs font-semibold mt-2 max-w-[85%] truncate px-3 py-1 rounded-lg border ${isDark ? 'text-blue-300 bg-blue-900/50 border-blue-800' : 'text-blue-700 bg-blue-100 border-blue-200'}`}>
+                {documentoFile.name}
+              </p>
+            )}
+            {documentoFile?.type.startsWith('image/') && (
+              <button type="button" disabled={enviando} onClick={handleOpenCrop} className="mt-3 px-4 py-2 rounded-xl bg-blue-600 text-white font-bold active:scale-95 disabled:opacity-50">
+                RECORTAR FOTO (OPCIONAL)
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-4 flex-none">
+            <button
+              disabled={enviando}
+              onClick={() => cameraInputRef.current?.click()}
+              className="p-4 bg-linear-to-br from-blue-500 to-blue-700 text-white font-bold rounded-2xl flex flex-col items-center justify-center gap-2 shadow-lg shadow-blue-600/30 active:scale-95 transition-all border border-blue-400/20 disabled:opacity-50"
+            >
+              <span className="text-2xl">📸</span>
+              <span className="text-xs tracking-wide">TOMAR FOTO</span>
+            </button>
+
+            <button
+              disabled={enviando}
+              onClick={() => galleryInputRef.current?.click()}
+              className="p-4 bg-linear-to-br from-indigo-500 to-purple-600 text-white font-bold rounded-2xl flex flex-col items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 active:scale-95 transition-all border border-indigo-400/20 disabled:opacity-50"
+            >
+              <span className="text-2xl">📁</span>
+              <span className="text-xs tracking-wide">{tipoDocumento === 'compra' ? 'GALERÍA / PDF / JSON' : 'GALERÍA / PDF / EXCEL'}</span>
+            </button>
           </div>
         </div>
-      )}
-
-      <input
-        type="file"
-        accept="image/*"
-        capture="environment"
-        ref={cameraInputRef}
-        className="hidden"
-        onChange={handleFileChange}
-      />
-
-      <input
-        type="file"
-        accept={tipoDocumento === 'compra' ? 'image/*,application/pdf,application/json,.json' : 'image/*,application/pdf,.pdf,.xls,.xlsx'}
-        ref={galleryInputRef}
-        className="hidden"
-        onChange={handleFileChange}
-      />
-
-      <div className="flex-1 flex flex-col gap-4">
-        <div className={`flex-1 min-h-37.5 flex flex-col items-center justify-center border-4 border-dashed rounded-3xl transition-all shadow-inner ${documentoFile ? (isDark ? 'border-green-600 bg-green-900/20' : 'border-green-500 bg-green-50') : (isDark ? 'border-gray-700 bg-gray-800' : 'border-gray-300 bg-white')}`}>
-          <span className="text-5xl mb-2">{documentoFile ? '📄' : '📋'}</span>
-          <p className={`font-bold px-4 text-center text-sm ${isDark ? 'text-gray-300' : 'text-gray-600'}`}>
-            {documentoFile ? 'Documento cargado correctamente' : 'Ningún archivo seleccionado'}
-          </p>
-          {documentoFile && (
-            <p className={`text-xs font-semibold mt-2 max-w-[85%] truncate px-3 py-1 rounded-lg border ${isDark ? 'text-blue-300 bg-blue-900/50 border-blue-800' : 'text-blue-700 bg-blue-100 border-blue-200'}`}>
-              {documentoFile.name}
-            </p>
-          )}
-          {documentoFile?.type.startsWith('image/') && (
-            <button type="button" disabled={enviando} onClick={handleOpenCrop} className="mt-3 px-4 py-2 rounded-xl bg-blue-600 text-white font-bold active:scale-95 disabled:opacity-50">
-              RECORTAR FOTO (OPCIONAL)
-            </button>
-          )}
-        </div>
-
-        <div className="grid grid-cols-2 gap-4 flex-none">
-          <button
-            disabled={enviando}
-            onClick={() => cameraInputRef.current?.click()}
-            className="p-4 bg-linear-to-br from-blue-500 to-blue-700 text-white font-bold rounded-2xl flex flex-col items-center justify-center gap-2 shadow-lg shadow-blue-600/30 active:scale-95 transition-all border border-blue-400/20 disabled:opacity-50"
-          >
-            <span className="text-2xl">📸</span>
-            <span className="text-xs tracking-wide">TOMAR FOTO</span>
-          </button>
-
-          <button
-            disabled={enviando}
-            onClick={() => galleryInputRef.current?.click()}
-            className="p-4 bg-linear-to-br from-indigo-500 to-purple-600 text-white font-bold rounded-2xl flex flex-col items-center justify-center gap-2 shadow-lg shadow-indigo-600/30 active:scale-95 transition-all border border-indigo-400/20 disabled:opacity-50"
-          >
-            <span className="text-2xl">📁</span>
-            <span className="text-xs tracking-wide">{tipoDocumento === 'compra' ? 'GALERÍA / PDF / JSON' : 'GALERÍA / PDF / EXCEL'}</span>
-          </button>
-        </div>
-      </div>
       </div>
 
       <div className="flex-none pb-2">

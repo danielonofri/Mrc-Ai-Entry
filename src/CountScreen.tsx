@@ -7,10 +7,13 @@ type Article = { codigo: string; codbarra: string; descrip: string };
 type ArticleCatalog = { owner: string; articles: Article[] };
 type Line = { code: string; quantity: number; descrip?: string };
 type SendSnapshot = { timestampUtc: string; articles: Article[] };
-type Draft = { version: 1; owner: string; localId: string; warehouseId: string; lines: Line[]; previous: Line[] | null; requestId?: string; countId?: string; sendSnapshot?: SendSnapshot };
+type Mode = 'count' | 'transfer';
+type Draft = { version: 1; owner: string; localId: string; warehouseId: string; destLocalId?: string; destWarehouseId?: string; lines: Line[]; previous: Line[] | null; requestId?: string; countId?: string; sendSnapshot?: SendSnapshot };
 type Props = {
+  mode: Mode;
   owner: string;
   locales: Local[];
+  destinationLocales: Local[];
   warehouses: Warehouse[];
   dark: boolean;
   onBack: () => void;
@@ -19,7 +22,8 @@ type Props = {
   onLinkRevoked: () => void;
 };
 
-const draftKey = 'mrc_pwa_count_draft';
+const draftKeys: Record<Mode, string> = { count: 'mrc_pwa_count_draft', transfer: 'mrc_pwa_transfer_draft' };
+const transferEndpoint = '/api/ai/pwa/stock-transfer'; // TODO: confirmar con backoffice
 const continuousKey = 'mrc_pwa_count_continuous';
 const articlesKey = 'mrc_pwa_articles';
 const scale = 1000000;
@@ -60,15 +64,16 @@ function validLines(value: unknown): value is Line[] {
   });
 }
 
-function loadDraft(owner: string): { draft: Draft | null; error: string } {
+function loadDraft(owner: string, mode: Mode): { draft: Draft | null; error: string } {
   try {
-    const stored = localStorage.getItem(draftKey);
+    const stored = localStorage.getItem(draftKeys[mode]);
     if (!stored) return { draft: null, error: '' };
     const value: unknown = JSON.parse(stored);
     if (typeof value !== 'object' || value === null) throw new Error('El conteo guardado no es válido.');
     const draft = value as Partial<Draft>;
     if (draft.owner !== owner) return { draft: null, error: 'Hay un conteo guardado para otro vínculo. No se puede sobrescribir en este dispositivo.' };
     if (draft.version !== 1 || typeof draft.localId !== 'string' || typeof draft.warehouseId !== 'string' ||
+      (mode === 'transfer' && (typeof draft.destLocalId !== 'string' || typeof draft.destWarehouseId !== 'string')) ||
       !validLines(draft.lines) || !(draft.previous === null || validLines(draft.previous)) ||
       (draft.requestId !== undefined && (typeof draft.requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(draft.requestId))) ||
       (draft.countId !== undefined && (typeof draft.countId !== 'string' || !draft.countId.trim() || !draft.requestId)) ||
@@ -111,12 +116,16 @@ function formatQuantity(quantity: number | bigint): string {
   return fraction ? `${whole},${fraction}` : String(whole);
 }
 
-export default function CountScreen({ owner, locales, warehouses, dark, onBack, apiBaseUrl, getCatalogOwner, onLinkRevoked }: Props) {
-  const [initial] = useState(() => loadDraft(owner));
+export default function CountScreen({ mode, owner, locales, destinationLocales, warehouses, dark, onBack, apiBaseUrl, getCatalogOwner, onLinkRevoked }: Props) {
+  const isTransfer = mode === 'transfer';
+  const draftKey = draftKeys[mode];
+  const [initial] = useState(() => loadDraft(owner, mode));
   const [draft, setDraft] = useState<Draft | null>(initial.draft);
   const [error, setError] = useState(initial.error);
   const [localId, setLocalId] = useState(initial.draft?.localId ?? '');
   const [warehouseId, setWarehouseId] = useState(initial.draft?.warehouseId ?? '');
+  const [destLocalId, setDestLocalId] = useState(initial.draft?.destLocalId ?? '');
+  const [destWarehouseId, setDestWarehouseId] = useState(initial.draft?.destWarehouseId ?? '');
   const [code, setCode] = useState('');
   const [manualSearch, setManualSearch] = useState(false);
   const [quantity, setQuantity] = useState('1');
@@ -148,7 +157,15 @@ export default function CountScreen({ owner, locales, warehouses, dark, onBack, 
     }).slice(0, maxSuggestions + 1);
   }, [articleCatalog.articles, articleIndex, code, manualSearch]);
   const availableWarehouses = warehouses.filter(item => String(item.localId) === localId);
-  const validLocation = locales.some(item => String(item.id) === localId) && availableWarehouses.some(item => String(item.id) === warehouseId);
+  const destWarehouses = warehouses.filter(item => String(item.localId) === destLocalId);
+  const validOrigin = locales.some(item => String(item.id) === localId) && availableWarehouses.some(item => String(item.id) === warehouseId);
+  const validDestination = destinationLocales.some(item => String(item.id) === destLocalId) && destWarehouses.some(item => String(item.id) === destWarehouseId);
+  const sameWarehouse = isTransfer && validOrigin && validDestination && localId === destLocalId && warehouseId === destWarehouseId;
+  const validLocation = validOrigin && (!isTransfer || (validDestination && !sameWarehouse));
+  const locationError = !validOrigin ? 'Selecciona un local autorizado y su depósito.'
+    : isTransfer && !validDestination ? 'Selecciona el local y el depósito de destino.'
+    : sameWarehouse ? 'El depósito de origen y el de destino no pueden ser el mismo.' : '';
+  const base = { version: 1 as const, owner, localId, warehouseId, ...(isTransfer ? { destLocalId, destWarehouseId } : {}) };
   const locked = !!draft && (draft.lines.length > 0 || (draft.previous?.length ?? 0) > 0);
   const frozen = !!draft?.requestId || sending;
   const totalQuantity = (draft?.lines ?? []).reduce((total, item) => total + BigInt(item.quantity), 0n);
@@ -203,25 +220,27 @@ export default function CountScreen({ owner, locales, warehouses, dark, onBack, 
       return true;
     } catch (exception) {
       console.error('Error al guardar el conteo:', exception);
-      setError('No se pudo guardar el conteo en el dispositivo. La carga no se agregó.');
+      setError(`No se pudo guardar ${isTransfer ? 'la transferencia' : 'el conteo'} en el dispositivo. La carga no se agregó.`);
       return false;
     }
   };
   const send = async () => {
     if (!draft || draft.countId || sendingRef.current) return;
     if (!apiBaseUrl) { setError('No está configurada la dirección del servidor.'); return; }
-    if (!draft.requestId && !validLocation) { setError('Selecciona un local autorizado y su depósito.'); return; }
+    if (!draft.requestId && !validLocation) { setError(locationError); return; }
     if (!draft.requestId && code.trim()) { setError('Confirma con OK o cancela el código pendiente antes de enviar.'); return; }
     if (!draft.lines.length || draft.lines.length > 10000) { setError('El conteo debe tener entre 1 y 10000 líneas.'); return; }
     const token = localStorage.getItem('mrc_pwa_device_token');
     if (!token) { setError('No hay un vínculo válido para enviar el conteo.'); return; }
-    if (!draft.requestId && !window.confirm(`¿Enviar ${draft.lines.length} productos del local ${localId}, depósito ${warehouseId}? El conteo quedará bloqueado hasta confirmar la recepción.`)) return;
+    if (!draft.requestId && !window.confirm(isTransfer
+      ? `¿Enviar la transferencia de ${draft.lines.length} productos?\nOrigen: local ${localId}, depósito ${warehouseId}\nDestino: local ${destLocalId}, depósito ${destWarehouseId}\nQuedará bloqueada hasta confirmar la recepción.`
+      : `¿Enviar ${draft.lines.length} productos del local ${localId}, depósito ${warehouseId}? El conteo quedará bloqueado hasta confirmar la recepción.`)) return;
     sendingRef.current = true;
     setSending(true);
     try {
       if (await getCatalogOwner(token) !== owner || localStorage.getItem('mrc_pwa_device_token') !== token)
         throw new Error('El vínculo cambió. Vuelve a abrir la aplicación antes de enviar.');
-      if (!draft.requestId || draft.sendSnapshot) {
+      if (!isTransfer && (!draft.requestId || draft.sendSnapshot)) {
         const capabilities = await fetch(`${apiBaseUrl}/api/ai/pwa/count-capabilities`, { cache: 'no-store' });
         if (!capabilities.ok || !capabilities.headers.get('content-type')?.includes('application/json'))
           throw new Error('El servidor no admite todavía el nuevo formato de conteo. Actualízalo antes de enviar.');
@@ -250,31 +269,44 @@ export default function CountScreen({ owner, locales, warehouses, dark, onBack, 
         return `{"code":${JSON.stringify(line.code)},"quantity":${formatQuantity(line.quantity).replace(',', '.')}${details}}`;
       }).join(',');
       const timestamp = outgoing.sendSnapshot ? `,"timestampUtc":${JSON.stringify(outgoing.sendSnapshot.timestampUtc)}` : '';
-      const body = `{"requestId":${JSON.stringify(outgoing.requestId)},"localId":${Number(outgoing.localId)},"warehouseId":${Number(outgoing.warehouseId)}${timestamp},"lines":[${lines}]}`;
+      const where = isTransfer
+        ? `"sourceLocalId":${Number(outgoing.localId)},"sourceWarehouseId":${Number(outgoing.warehouseId)},"destinationLocalId":${Number(outgoing.destLocalId)},"destinationWarehouseId":${Number(outgoing.destWarehouseId)}`
+        : `"localId":${Number(outgoing.localId)},"warehouseId":${Number(outgoing.warehouseId)}`;
+      const body = `{"requestId":${JSON.stringify(outgoing.requestId)},${where}${timestamp},"lines":[${lines}]}`;
       setError('');
-      setStatus('Enviando conteo…');
-      const response = await fetch(`${apiBaseUrl}/api/ai/pwa/count`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body });
+      setStatus(isTransfer ? 'Enviando transferencia…' : 'Enviando conteo…');
+      const response = await fetch(`${apiBaseUrl}${isTransfer ? transferEndpoint : '/api/ai/pwa/count'}`, { method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body });
       if (response.status === 401) {
         if (localStorage.getItem('mrc_pwa_device_token') === token) onLinkRevoked();
-        throw new Error('El vínculo fue revocado. El conteo permanece guardado.');
+        throw new Error(`El vínculo fue revocado. ${isTransfer ? 'La transferencia permanece guardada' : 'El conteo permanece guardado'}.`);
       }
       if (!response.ok) {
         const detail: unknown = await response.json().catch(() => null);
         const message = typeof detail === 'object' && detail !== null && 'message' in detail && typeof detail.message === 'string' ? detail.message : `Error HTTP ${response.status}.`;
-        throw new Error(`${message} El conteo permanece bloqueado; reintenta el mismo envío.`);
+        throw new Error(`${message} ${isTransfer ? 'La transferencia' : 'El conteo'} permanece bloquead${isTransfer ? 'a' : 'o'}; reintenta el mismo envío.`);
       }
       const result: unknown = await response.json();
-      if (typeof result !== 'object' || result === null || !('countId' in result) || typeof result.countId !== 'string' || !result.countId.trim() ||
+      const idKey = isTransfer ? 'transferId' : 'countId';
+      const receivedId = typeof result === 'object' && result !== null ? (result as Record<string, unknown>)[idKey] : undefined;
+      if (typeof result !== 'object' || result === null || typeof receivedId !== 'string' || !receivedId.trim() ||
         !('status' in result) || result.status !== 'PENDING_REVIEW')
         throw new Error('El servidor no devolvió una confirmación válida. Reintenta el mismo envío.');
-      if (outgoing.sendSnapshot && (!('contractVersion' in result) || result.contractVersion !== 2))
+      if (!isTransfer && outgoing.sendSnapshot && (!('contractVersion' in result) || result.contractVersion !== 2))
         throw new Error('El servidor no confirmó los datos de artículos. Verifica el conteo recibido y actualiza el servidor antes de reintentar.');
-      if (!save({ ...outgoing, countId: result.countId })) {
-        setError('El servidor confirmó el conteo, pero no se pudo guardar la confirmación en el dispositivo. Reintenta el mismo envío.');
-        return;
+      try {
+        localStorage.removeItem(draftKey);
+        setDraft(null);
+      } catch (exception) {
+        console.error('Error al limpiar el borrador enviado:', exception);
+        if (!save({ ...outgoing, countId: receivedId })) {
+          setError(`El servidor confirmó ${isTransfer ? 'la transferencia' : 'el conteo'}, pero no se pudo guardar la confirmación en el dispositivo. Reintenta el mismo envío.`);
+          return;
+        }
       }
       setCode('');
-      setStatus(`Conteo recibido: ${result.countId}. Queda pendiente de procesamiento.`);
+      setManualSearch(false);
+      setQuantity('1');
+      setStatus(`${isTransfer ? 'Transferencia recibida' : 'Conteo recibido'}: ${receivedId}. Queda pendiente de procesamiento.`);
     } catch (exception) {
       console.error('Error al enviar el conteo:', exception);
       setError(exception instanceof Error ? exception.message : 'No se pudo confirmar el envío. Reintenta el mismo conteo.');
@@ -290,7 +322,7 @@ export default function CountScreen({ owner, locales, warehouses, dark, onBack, 
     const amount = parseQuantity(quantity);
     const matchedArticle = articleIndex.get(cleanCode);
     const resolvedDescrip = matchedArticle?.descrip?.trim() || undefined;
-    if (!validLocation) { setError('Selecciona un local autorizado y su depósito.'); return; }
+    if (!validLocation) { setError(locationError); return; }
     if (!cleanCode || cleanCode.length > 256) { setError('Ingresa un código de hasta 256 caracteres.'); return; }
     if (suggestions.length && /[^0-9]/.test(cleanCode)) { setError('Selecciona un artículo de la lista antes de confirmar.'); return; }
     if (amount === null) { setError('Ingresa una cantidad positiva con hasta 6 decimales.'); return; }
@@ -306,7 +338,7 @@ export default function CountScreen({ owner, locales, warehouses, dark, onBack, 
           : item
       )
       : [...lines, { code: cleanCode, quantity: amount, ...(resolvedDescrip ? { descrip: resolvedDescrip } : {}) }];
-    if (save({ version: 1, owner, localId, warehouseId, lines: nextLines, previous: lines })) {
+    if (save({ ...base, lines: nextLines, previous: lines })) {
       setStatus(`Agregado ${cleanCode}: ${formatQuantity(amount)}. Total: ${formatQuantity(sum)}.`);
       setCode('');
       setManualSearch(false);
@@ -319,19 +351,21 @@ export default function CountScreen({ owner, locales, warehouses, dark, onBack, 
     if (save({ ...draft, lines: draft.previous, previous: null })) setStatus('Se deshizo la última carga.');
   };
   const remove = (item: Line) => {
-    if (frozen || !draft || !window.confirm(`¿Quitar ${item.code} del conteo?`)) return;
+    if (frozen || !draft || !window.confirm(`¿Quitar ${item.code} ${isTransfer ? 'de la transferencia' : 'del conteo'}?`)) return;
     if (save({ ...draft, lines: draft.lines.filter(line => line.code !== item.code), previous: draft.lines })) setStatus(`Se quitó ${item.code}.`);
   };
   const clear = () => {
-    if (sending || !draft || (draft.requestId && !draft.countId) || !window.confirm(draft.countId ? '¿Iniciar un nuevo conteo? Se quitará de este dispositivo el conteo ya recibido.' : '¿Borrar todo el conteo guardado en este dispositivo?')) return;
+    if (sending || !draft || (draft.requestId && !draft.countId) || !window.confirm(isTransfer
+      ? (draft.countId ? '¿Iniciar una nueva transferencia? Se quitará de este dispositivo la transferencia ya recibida.' : '¿Borrar toda la transferencia guardada en este dispositivo?')
+      : (draft.countId ? '¿Iniciar un nuevo conteo? Se quitará de este dispositivo el conteo ya recibido.' : '¿Borrar todo el conteo guardado en este dispositivo?'))) return;
     try {
       localStorage.removeItem(draftKey);
       setDraft(null);
-      setStatus('Conteo borrado.');
+      setStatus(isTransfer ? 'Transferencia borrada.' : 'Conteo borrado.');
       setError('');
     } catch (exception) {
       console.error('Error al borrar el conteo:', exception);
-      setError('No se pudo borrar el conteo guardado.');
+      setError(isTransfer ? 'No se pudo borrar la transferencia guardada.' : 'No se pudo borrar el conteo guardado.');
     }
   };
 
@@ -339,23 +373,36 @@ export default function CountScreen({ owner, locales, warehouses, dark, onBack, 
     <div className={`min-h-dvh p-4 flex flex-col gap-3 ${dark ? 'bg-gray-900 text-white' : 'bg-gray-50 text-gray-900'}`}>
       {scannerOpen && <CountScanner onClose={() => setScannerOpen(false)} onRead={value => { setScannerOpen(false); setCode(value); setManualSearch(false); setStatus('Código leído. Verifica y confirma la cantidad.'); quantityRef.current?.focus(); }} />}
       <button type="button" onClick={onBack} className="w-fit py-2 font-bold text-blue-500">← VOLVER AL MENÚ</button>
-      <h2 className="text-xl font-bold">Conteo</h2>
+      <h2 className="text-xl font-bold">{isTransfer ? 'Transferir' : 'Conteo'}</h2>
       <button type="button" disabled={downloadingArticles} onClick={() => void downloadArticles()} className="p-3 bg-blue-600 rounded-xl text-white font-bold disabled:opacity-50">{downloadingArticles ? 'DESCARGANDO ARTÍCULOS…' : articleCatalog.articles ? 'ACTUALIZAR ARTÍCULOS' : 'DESCARGAR ARTÍCULOS'}</button>
       <p role="status" className="text-sm">{articleCatalog.message}</p>
       <div className="grid grid-cols-2 gap-3">
-        <label className="text-sm font-bold">Local
-          <select aria-label="Local de conteo" className={fieldClass} value={localId} disabled={locked} onChange={event => { setLocalId(event.target.value); setWarehouseId(''); }}>
+        <label className="text-sm font-bold">{isTransfer ? 'Local origen' : 'Local'}
+          <select aria-label={isTransfer ? 'Local de origen' : 'Local de conteo'} className={fieldClass} value={localId} disabled={locked} onChange={event => { setLocalId(event.target.value); setWarehouseId(''); }}>
             <option value="">Seleccionar</option>{locales.map(item => <option key={item.id} value={item.id}>{item.id} - {item.nombre}</option>)}
           </select>
         </label>
-        <label className="text-sm font-bold">Depósito
-          <select aria-label="Depósito de conteo" className={fieldClass} value={warehouseId} disabled={locked || !localId} onChange={event => setWarehouseId(event.target.value)}>
+        <label className="text-sm font-bold">{isTransfer ? 'Depósito origen' : 'Depósito'}
+          <select aria-label={isTransfer ? 'Depósito de origen' : 'Depósito de conteo'} className={fieldClass} value={warehouseId} disabled={locked || !localId} onChange={event => setWarehouseId(event.target.value)}>
             <option value="">Seleccionar</option>{availableWarehouses.map(item => <option key={item.id} value={item.id}>{item.id} - {item.nombre}</option>)}
           </select>
         </label>
       </div>
-      {locked && <p className="text-xs">Local y depósito quedan fijos mientras haya productos o una eliminación pendiente de deshacer.</p>}
-      {!validLocation && draft && <p role="alert" className="text-amber-500">El local o depósito guardado ya no está disponible en el catálogo o el vínculo.</p>}
+      {isTransfer && <div className="grid grid-cols-2 gap-3">
+        <label className="text-sm font-bold">Local destino
+          <select aria-label="Local de destino" className={fieldClass} value={destLocalId} disabled={locked} onChange={event => { setDestLocalId(event.target.value); setDestWarehouseId(''); }}>
+            <option value="">Seleccionar</option>{destinationLocales.map(item => <option key={item.id} value={item.id}>{item.id} - {item.nombre}</option>)}
+          </select>
+        </label>
+        <label className="text-sm font-bold">Depósito destino
+          <select aria-label="Depósito de destino" className={fieldClass} value={destWarehouseId} disabled={locked || !destLocalId} onChange={event => setDestWarehouseId(event.target.value)}>
+            <option value="">Seleccionar</option>{destWarehouses.map(item => <option key={item.id} value={item.id}>{item.id} - {item.nombre}</option>)}
+          </select>
+        </label>
+      </div>}
+      {sameWarehouse && <p role="alert" className="text-amber-500 text-sm">{locationError}</p>}
+      {locked && <p className="text-xs">{isTransfer ? 'Origen y destino' : 'Local y depósito'} quedan fijos mientras haya productos o una eliminación pendiente de deshacer.</p>}
+      {!validLocation && draft && <p role="alert" className="text-amber-500">{isTransfer ? 'El origen o destino guardado' : 'El local o depósito guardado'} ya no está disponible en el catálogo o el vínculo.</p>}
       <button type="button" disabled={frozen || !validLocation || !!initial.error} onClick={() => { setError(''); setScannerOpen(true); }} className="p-3 bg-blue-600 rounded-xl text-white font-bold disabled:opacity-50">LEER QR / CÓDIGO DE BARRAS</button>
       <label className="flex items-center gap-2 text-sm font-bold">
         <input type="checkbox" checked={continuous.enabled} onChange={event => changeContinuous(event.target.checked)} className="h-5 w-5" />
@@ -403,12 +450,12 @@ export default function CountScreen({ owner, locales, warehouses, dark, onBack, 
         </ul>
       </details>
       {draft?.countId ? <>
-        <p role="status" className="text-sm break-all">Conteo recibido: {draft.countId}. Pendiente de procesamiento.</p>
-        <button type="button" onClick={clear} className="p-4 rounded-xl bg-emerald-600 text-white font-bold">NUEVO CONTEO</button>
+        <p role="status" className="text-sm break-all">{isTransfer ? 'Transferencia recibida' : 'Conteo recibido'}: {draft.countId}. Pendiente de procesamiento.</p>
+        <button type="button" onClick={clear} className="p-4 rounded-xl bg-emerald-600 text-white font-bold">{isTransfer ? 'NUEVA TRANSFERENCIA' : 'NUEVO CONTEO'}</button>
       </> : <>
-        {draft && !draft.requestId && (draft.lines.length > 0 || (draft.previous?.length ?? 0) > 0) && <button type="button" disabled={sending} onClick={clear} className="text-red-500 font-bold p-2 disabled:opacity-40">BORRAR CONTEO</button>}
-        <p className="text-sm">{draft?.requestId ? 'Envío pendiente de confirmación. El conteo no se puede modificar: reintenta el mismo envío.' : 'El conteo queda guardado en este dispositivo hasta que lo envíes.'}</p>
-        <button type="button" onClick={() => void send()} disabled={sending || !draft?.lines.length || !!initial.error || (!draft.requestId && !validLocation)} className="p-4 rounded-xl bg-emerald-600 text-white font-bold disabled:opacity-40">{sending ? 'ENVIANDO…' : draft?.requestId ? 'REINTENTAR ENVÍO' : 'ENVIAR CONTEO'}</button>
+        {draft && !draft.requestId && (draft.lines.length > 0 || (draft.previous?.length ?? 0) > 0) && <button type="button" disabled={sending} onClick={clear} className="text-red-500 font-bold p-2 disabled:opacity-40">{isTransfer ? 'BORRAR TRANSFERENCIA' : 'BORRAR CONTEO'}</button>}
+        <p className="text-sm">{draft?.requestId ? `Envío pendiente de confirmación. ${isTransfer ? 'La transferencia' : 'El conteo'} no se puede modificar: reintenta el mismo envío.` : `${isTransfer ? 'La transferencia' : 'El conteo'} queda guardad${isTransfer ? 'a' : 'o'} en este dispositivo hasta que la envíes.`}</p>
+        <button type="button" onClick={() => void send()} disabled={sending || !draft?.lines.length || !!initial.error || (!draft.requestId && !validLocation)} className="p-4 rounded-xl bg-emerald-600 text-white font-bold disabled:opacity-40">{sending ? 'ENVIANDO…' : draft?.requestId ? 'REINTENTAR ENVÍO' : isTransfer ? 'ENVIAR TRANSFERENCIA' : 'ENVIAR CONTEO'}</button>
       </>}
     </div>
   );
