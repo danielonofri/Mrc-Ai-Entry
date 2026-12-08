@@ -4,7 +4,7 @@ import 'cropperjs/dist/cropper.css';
 import InstallButton from './InstallButton';
 import CountScreen from './CountScreen';
 
-const APP_VERSION = "v1.0.6";
+const APP_VERSION = "v1.0.7";
 const apiBaseUrl = import.meta.env.DEV
   ? new URL(import.meta.env.BASE_URL, window.location.origin).href.replace(/\/+$/, '')
   : import.meta.env.VITE_MRC_API_URL?.trim().replace(/\/+$/, '');
@@ -427,11 +427,11 @@ export default function App() {
       <button onClick={() => { setTipoDocumento('compra'); setDocumentoFile(null); setEstadoEnvio(''); sessionStorage.setItem('mrc_pwa_mode', 'compra'); sessionStorage.setItem('mrc_pwa_step', 'capture'); setStep('capture'); }} className="p-10 bg-linear-to-r from-emerald-500 to-teal-600 text-white text-2xl font-bold rounded-3xl shadow-xl shadow-emerald-600/30 active:scale-95 hover:shadow-2xl transition-all">
         COMPRAS
       </button>
-
+      {/*
       <button onClick={() => { setTipoDocumento('transferencia'); setDocumentoFile(null); setEstadoEnvio(''); sessionStorage.setItem('mrc_pwa_mode', 'transferencia'); sessionStorage.setItem('mrc_pwa_step', 'capture'); setStep('capture'); }} className="p-10 bg-linear-to-r from-blue-500 to-indigo-600 text-white text-2xl font-bold rounded-3xl shadow-xl shadow-blue-600/30 active:scale-95 hover:shadow-2xl transition-all">
         TRANSFERENCIAS
       </button>
-
+      */}
       <button onClick={() => { sessionStorage.setItem('mrc_pwa_step', 'count'); setStep('count'); }} className="p-10 bg-linear-to-r from-amber-500 to-orange-600 text-white text-2xl font-bold rounded-3xl shadow-xl active:scale-95 transition-all">
         CONTAR
       </button>
